@@ -20,7 +20,7 @@ We do not collect any personal information about you. This includes, but is not 
 The only data collected by Flux is for the sole purpose of providing its functionality:
 
 - **Currency exchange rates**: Fetched from an external API for conversion purposes.
-- **User preferences**: Your selected currencies, theme choice, and disabled sites are stored locally in your browser using `chrome.storage.local`. This data never leaves your device.
+- **User preferences & cache**: Your selected currencies, theme choice, badge/global/compact toggles, disabled sites, and cached exchange rates/timestamps are stored locally in your browser using `chrome.storage.local`. This data never leaves your device.
 
 This data is used strictly to enable currency conversion and does not identify or track users.
 
@@ -45,9 +45,11 @@ Your information is used only for the following purposes:
 
 ## 6. Third-Party Services
 
-Flux uses the following third-party service:
+Flux uses the following third-party service and CDN endpoints to fetch public exchange rates:
 
 - **Currency API**: [fawazahmed0/currency-api](https://github.com/fawazahmed0/currency-api)
+- **Primary CDN**: jsDelivr (`https://cdn.jsdelivr.net`)
+- **Fallback CDN**: Cloudflare Pages (`https://latest.currency-api.pages.dev`)
 
 Please refer to the API provider's privacy policy for information on their data handling practices.
 
@@ -55,7 +57,7 @@ Please refer to the API provider's privacy policy for information on their data 
 
 We implement industry-standard security measures to protect your data:
 
-- Browser-level data encryption
+- Browser-sandboxed local storage
 - Secure API communication (HTTPS only)
 - Regular security updates
 

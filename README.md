@@ -17,11 +17,14 @@ Flux is a modern browser extension that seamlessly converts and localizes prices
 ## Features
 
 - **Real-Time Auto-Conversion**: Automatically parses text and structured prices (e.g., on Amazon, Twitter) on the page, replacing them with your target currency.
-- **Modern UI**: A fully responsive popup interface using the Space Grotesk font with a built-in Dark/Light mode toggle.
-- **Smart Caching Engine**: API rates are cached locally in the browser to ensure instantaneous target currency swaps without redundant network calls.
-- **Performance Optimized**: Uses debounced MutationObservers and pre-compiled regex logic to keep scrolling buttery smooth, even on infinite-scroll pages.
-- **Site-Specific Controls**: You can disable Flux on a per-site basis directly from the popup using the power icon, or toggle it globally.
-- **Customizable Badges**: Choose whether to display the subtle `≈` indicator next to converted prices.
+- **Magnitude Words & Abbreviations**: Handles natural expressions like `$4 million`, `€1,5 billion`, `₹50 lakh`, `₹5 cr`, `$10k`, and `$3bn`.
+- **Interactive Calculator**: Quick inline converter inside the popup with click-to-copy results and a toggleable inverse rate display.
+- **Compact Format Mode**: Optional toggle to display large converted amounts concisely (e.g., `₹33.6Cr`, `$2.5M`, `¥150万`).
+- **Modern UI**: A clean popup interface using the bundled Space Grotesk font with Dark/Light mode toggle.
+- **Smart Caching Engine**: API rates are cached locally in the browser to ensure instantaneous target currency swaps without redundant network calls, with automatic CDN failover.
+- **Performance Optimized**: Uses cached `Intl.NumberFormat` instances, `TreeWalker` scanning, and debounced MutationObservers to keep scrolling smooth.
+- **Site-Specific Controls**: Disable Flux on a per-site basis directly from the popup using the power icon, or toggle it globally across all open tabs.
+- **Customizable Badges**: Choose whether to display the subtle `≈` indicator next to converted prices (hovering always reveals the original price).
 - **Cross-Browser**: Works on Chrome, Firefox, Edge, and any Chromium-based browser.
 
 ## Screenshots
@@ -44,15 +47,21 @@ Flux is a modern browser extension that seamlessly converts and localizes prices
 
 👉 **[Install Flux from Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/flux-auto-currency-converter/)**
 
-> **Note:** Requires Firefox 109 or newer (Manifest V3).
+> **Note:** Requires Firefox 140 or newer (Manifest V3 with `data_collection_permissions`).
 
 <details>
 <summary>Manual Installation (for developers)</summary>
 
-1. Download or clone this repository.
+1. Clone this repository, install dependencies, and build the unpacked packages:
+   ```bash
+   git clone https://github.com/Satya-Siba-Nayak/Flux-Extension.git
+   cd Flux-Extension
+   npm install
+   npm run build
+   ```
 2. Open Firefox and navigate to `about:debugging#/runtime/this-firefox`.
 3. Click **Load Temporary Add-on**.
-4. Select the `manifest.firefox.json` file from the `Flux-Extension` folder.
+4. Select `dist/firefox/manifest.json`.
 5. The Flux icon will appear in your toolbar. Pin it for quick access!
 
 </details>
@@ -66,31 +75,40 @@ Flux is a modern browser extension that seamlessly converts and localizes prices
 
 Edge uses the same Chromium extension format — the same package works on both Chrome and Edge with zero changes.
 
-1. Download or clone this repository.
+1. Clone this repository, install dependencies, and build the unpacked packages:
+   ```bash
+   git clone https://github.com/Satya-Siba-Nayak/Flux-Extension.git
+   cd Flux-Extension
+   npm install
+   npm run build
+   ```
 2. Open Edge and navigate to `edge://extensions/`.
 3. Toggle on **Developer mode** in the bottom-left.
-4. Click **Load unpacked** and select the `Flux-Extension` folder.
+4. Click **Load unpacked** and select the `dist/chrome` folder.
 5. Pin the Flux icon for easy access.
 
 </details>
 
-### For Developers (Manual Installation)
+### For Developers (Chrome Manual Installation)
 
-1. Clone or download this repository to your local machine:
+1. Clone the repository, install dependencies, and build:
    ```bash
    git clone https://github.com/Satya-Siba-Nayak/Flux-Extension.git
+   cd Flux-Extension
+   npm install
+   npm run build
    ```
 2. Open Chrome (or your Chromium-based browser) and navigate to `chrome://extensions/`.
 3. Toggle on **Developer mode** in the top right corner.
-4. Click on **Load unpacked** and select the `Flux-Extension` folder you just downloaded.
+4. Click **Load unpacked** and select the `dist/chrome` folder.
 5. The Flux icon will appear in your extension toolbar. Pin it for quick access!
 
 ## Usage
 
 1. **Set your Currencies**: Click the Flux icon to open the popup. Select your base currency (the currency of the website you are viewing) and your target currency.
 2. **Browse**: Go to any webpage, and the prices will automatically be converted! Converted prices are marked with a subtle `≈` badge.
-3. **Toggle Badge**: You can turn off the `≈` badge indicator in the settings if you prefer a perfectly seamless look.
-4. **Site Power**: If you don't want Flux running on a specific website, open the popup and click the power icon in the top right. 
+3. **Toggle Badge & Compact Format**: Turn off the `≈` badge for a seamless look (hover still shows the original price), or enable Compact Format for concise large numbers.
+4. **Site Power**: If you don't want Flux running on a specific website, open the popup and click the power icon in the top right.
 5. **Theme**: Click the Sun/Moon icon in the header to switch between Dark and Light mode.
 
 ## Supported Currencies
@@ -113,7 +131,7 @@ Contributions are welcome! Whether it's a bug fix, new feature, or documentation
    git clone https://github.com/<your-username>/Flux-Extension.git
    cd Flux-Extension
    ```
-2. **Install dependencies** (Node.js 20+ required):
+2. **Install dependencies** (Node.js 20.19+, 22.13+, or 24+ required):
    ```bash
    npm install
    ```
@@ -124,15 +142,17 @@ Contributions are welcome! Whether it's a bug fix, new feature, or documentation
 
 ### Development Workflow
 
-- **Lint your code** before committing — the CI will reject PRs that fail linting:
+- **Run checks** before committing — CI runs linting, unit tests, and the extension build:
   ```bash
-  npm run lint          # check for issues
+  npm run lint          # check for ESLint issues
   npm run lint:fix      # auto-fix what's possible
+  npm test              # run unit tests
+  npm run build         # generate dist/chrome, dist/firefox, and release zips
   ```
 - **Load the extension locally** to test your changes:
-  - Chrome → `chrome://extensions/` → Developer mode → Load unpacked
-  - Firefox → `about:debugging#/runtime/this-firefox` → Load Temporary Add-on
-  - Edge → `edge://extensions/` → Developer mode → Load unpacked
+  - Chrome → `chrome://extensions/` → Developer mode → Load unpacked → `dist/chrome`
+  - Edge → `edge://extensions/` → Developer mode → Load unpacked → `dist/chrome`
+  - Firefox → `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `dist/firefox/manifest.json`
 
 ### Opening a Pull Request
 
@@ -141,7 +161,7 @@ Contributions are welcome! Whether it's a bug fix, new feature, or documentation
 
    | Check | What It Does |
    |---|---|
-   | **lint** (GitHub Actions) | Runs `npm run lint` via ESLint to enforce code quality |
+   | **lint** (GitHub Actions) | Runs `npm run lint`, `npm test`, and `npm run build` |
    | **CodeRabbit** (AI Review) | Performs an automated code review with suggestions and feedback |
 
 3. A maintainer will review and approve once all checks pass.
@@ -155,5 +175,5 @@ We welcome your feedback! If you encounter any bugs, have suggestions, or want t
 - 🐛 **Issue Tracker (Recommended)**: [GitHub Issues](https://github.com/Satya-Siba-Nayak/Flux-Extension/issues)
 - 📧 **Email Contact**: [support@satya-nayak.dev](mailto:support@satya-nayak.dev)
 
-## License 
-[MIT License](LICENSE)
+## License
+[MIT License](LICENSE) · [Privacy Policy](PRIVACY.md)

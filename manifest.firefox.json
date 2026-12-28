@@ -2,10 +2,12 @@
   "manifest_version": 3,
   "name": "Flux",
   "version": "2.3.1",
+  "description": "A modern, fluid currency converter that seamlessly localizes prices on any webpage with real-time global exchange rates.",
+  "homepage_url": "https://github.com/Satya-Siba-Nayak/Flux-Extension",
   "browser_specific_settings": {
     "gecko": {
       "id": "flux@satya-nayak.dev",
-      "strict_min_version": "109.0",
+      "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [
           "none"
@@ -21,8 +23,7 @@
   "permissions": [
     "activeTab",
     "storage",
-    "alarms",
-    "tabs"
+    "alarms"
   ],
   "icons": {
     "16": "assets/Flux transparent-16x.png",
@@ -31,6 +32,7 @@
     "128": "assets/Flux transparent-128x.png"
   },
   "action": {
+    "default_title": "Flux Currency Converter",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "assets/Flux transparent-16x.png",
@@ -49,6 +51,7 @@
         "*://*/*"
       ],
       "js": [
+        "currency-utils.js",
         "content.js"
       ],
       "css": [

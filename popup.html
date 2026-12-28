@@ -5,24 +5,36 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Flux Converter</title>
+  <script src="theme-init.js"></script>
   <link rel="stylesheet" href="popup.css">
 </head>
 
 <body>
+  <span class="sr-only" id="statusAnnouncer" aria-live="polite" role="status"></span>
 
   <header>
     <div class="logo">
       <h1>Flux</h1>
     </div>
-    <div style="display: flex; gap: 8px; align-items: center;">
-      <button id="themeBtn" class="power-btn" style="background: transparent; border: none; box-shadow: none;" title="Toggle Theme">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-           <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+    <div class="header-actions">
+      <button type="button" id="themeBtn" class="power-btn icon-btn" title="Switch to Light Mode" aria-label="Switch to Light Mode">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="5" />
+          <line x1="12" y1="1" x2="12" y2="3" />
+          <line x1="12" y1="21" x2="12" y2="23" />
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+          <line x1="1" y1="12" x2="3" y2="12" />
+          <line x1="21" y1="12" x2="23" y2="12" />
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+        </svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
         </svg>
       </button>
-      <button id="sitePower" class="power-btn active" title="Toggle on this site">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-          stroke-linecap="round" stroke-linejoin="round">
+      <button type="button" id="sitePower" class="power-btn" title="Checking page..." aria-label="Site toggle unavailable on this page" aria-pressed="false" disabled>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
           <line x1="12" y1="2" x2="12" y2="12" />
         </svg>
@@ -31,20 +43,20 @@
   </header>
 
   <main>
-    <section class="exchange-section view">
+    <section id="exchangeSection" class="exchange-section view" aria-labelledby="liveRateHeading">
       <div class="label-container">
-        <span class="pulse"></span>
-        <div class="label">Live Exchange Rate</div>
+        <span class="pulse" aria-hidden="true"></span>
+        <h2 id="liveRateHeading" class="label">Live Exchange Rate</h2>
       </div>
 
-      <div id="rateDisplay" class="rate-display" title="Click to toggle inverse rate">
+      <button type="button" id="rateDisplay" class="rate-display" title="Click to toggle inverse rate" aria-pressed="false">
         <span id="currentRate" class="massive-rate">Loading...</span>
-        <span class="rate-meta" id="lastUpdated">Updated just now</span>
-      </div>
+        <span class="rate-meta" id="lastUpdated">Loading...</span>
+      </button>
 
       <div class="currency-selectors">
         <div class="select-group">
-          <label class="label">From</label>
+          <label class="label" for="baseCurrency">From</label>
           <select id="baseCurrency" class="custom-select">
             <option value="usd">USD</option>
             <option value="eur">EUR</option>
@@ -59,9 +71,8 @@
           </select>
         </div>
 
-        <button id="swapCurrencies" class="swap-btn secondary" title="Swap currencies">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round">
+        <button type="button" id="swapCurrencies" class="swap-btn secondary" title="Swap currencies" aria-label="Swap currencies">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="16 3 21 3 21 8" />
             <line x1="4" y1="14" x2="21" y2="3" />
             <polyline points="8 21 3 21 3 16" />
@@ -70,7 +81,7 @@
         </button>
 
         <div class="select-group">
-          <label class="label">To</label>
+          <label class="label" for="targetCurrency">To</label>
           <select id="targetCurrency" class="custom-select">
             <option value="usd">USD</option>
             <option value="eur">EUR</option>
@@ -88,63 +99,71 @@
 
       <div class="calculator-container">
         <div class="calc-row">
-          <input type="number" id="calcInput" class="calc-input" placeholder="Amount" value="1" min="0" step="any">
+          <input type="number" id="calcInput" class="calc-input" placeholder="Amount" value="1" min="0" step="any" inputmode="decimal" aria-label="Amount to convert">
           <span id="calcBaseSymbol" class="calc-symbol">USD</span>
         </div>
-        <div class="calc-divider">
+        <div class="calc-divider" aria-hidden="true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <polyline points="19 12 12 19 5 12"></polyline>
           </svg>
         </div>
         <div class="calc-row result-row">
-          <span id="calcResult" class="calc-result">-</span>
+          <button type="button" id="calcResult" class="calc-result" title="Click to copy" disabled>-</button>
           <span id="calcTargetSymbol" class="calc-symbol">INR</span>
         </div>
       </div>
 
-      <button id="refreshRate" class="primary-btn">Force Update</button>
+      <button type="button" id="refreshRate" class="primary-btn" aria-busy="false">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="23 4 23 10 17 10"></polyline>
+          <polyline points="1 20 1 14 7 14"></polyline>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+        </svg>
+        <span>Force Update</span>
+      </button>
     </section>
 
-    <section class="settings-section view">
+    <section class="settings-section view" aria-label="Settings">
       <div class="setting-item">
         <div class="setting-info">
-          <span class="label" style="margin-bottom:0;">Status Badge</span>
+          <label class="label" for="showBadge">Status Badge</label>
         </div>
-        <label class="switch">
-          <input type="checkbox" id="showBadge">
-          <span class="slider"></span>
-        </label>
+        <span class="switch">
+          <input type="checkbox" id="showBadge" role="switch">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
       </div>
 
       <div class="setting-item">
         <div class="setting-info">
-          <span class="label" style="margin-bottom:0;">Global Enable</span>
+          <label class="label" for="enabled">Global Enable</label>
         </div>
-        <label class="switch">
-          <input type="checkbox" id="enabled">
-          <span class="slider"></span>
-        </label>
+        <span class="switch">
+          <input type="checkbox" id="enabled" role="switch">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
       </div>
 
-      <div class="setting-item setting-disabled" title="This feature is coming soon">
+      <div class="setting-item">
         <div class="setting-info">
-          <span class="label" style="margin-bottom:0;">Compact Format</span>
-          <span class="coming-soon-tag">Coming Soon</span>
+          <label class="label" for="compactFormat">Compact Format</label>
+          <span class="setting-hint" id="compactHint">e.g. ₹33.6Cr, $2.5M</span>
         </div>
-        <label class="switch">
-          <input type="checkbox" id="compactFormat" disabled>
-          <span class="slider"></span>
-        </label>
+        <span class="switch">
+          <input type="checkbox" id="compactFormat" role="switch" aria-describedby="compactHint">
+          <span class="slider" aria-hidden="true"></span>
+        </span>
       </div>
     </section>
 
-    <div id="disabledSection" class="disabled-section view" style="display: none;">
-      <div class="label">Disabled Sites</div>
-      <div id="disabledList" class="disabled-list"></div>
-    </div>
+    <section id="disabledSection" class="disabled-section view is-hidden" aria-labelledby="disabledHeading">
+      <h2 id="disabledHeading" class="label">Disabled Sites</h2>
+      <ul id="disabledList" class="disabled-list"></ul>
+    </section>
   </main>
 
+  <script src="currency-utils.js"></script>
   <script src="popup.js"></script>
 </body>
 

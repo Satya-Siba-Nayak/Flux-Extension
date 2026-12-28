@@ -1,135 +1,61 @@
 // Content script for Flux Currency Converter
 
-let exchangeRate = 84.0;
+let exchangeRate = null;
 let baseCurrency = "usd";
 let targetCurrency = "inr";
 let isEnabled = true;
 let showBadge = true;
+let compactFormat = false;
 let disabledDomains = [];
+let isInitialized = false;
+let pendingStorageChange = false;
 let processedNodes = new WeakSet();
+let pendingNodes = new Set();
+let observerTimeout = null;
+let observerRafId = null;
 
-// ── Currency Data ────────────────────────────────────────────────
+const SKIP_SELECTOR =
+  'script, style, noscript, template, textarea, input, select, option, optgroup, datalist, code, pre, kbd, samp, svg, math, canvas, iframe, object, audio, video, title, meta, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="combobox"], [role="searchbox"], [data-flux-converted], .flux-converted';
 
-// Magnitude words and abbreviations mapped to their multiplier values.
-// Used to handle inputs like "$4 million" or "€2.5bn".
-const MAGNITUDE_WORDS = {
-  hundred:       100,
-  thousand:      1_000,
-  lakh:          100_000,
-  lakhs:         100_000,
-  million:       1_000_000,
-  crore:         10_000_000,
-  crores:        10_000_000,
-  billion:       1_000_000_000,
-  trillion:      1_000_000_000_000,
-  // Common abbreviations
-  k:             1_000,
-  m:             1_000_000,
-  mn:            1_000_000,
-  b:             1_000_000_000,
-  bn:            1_000_000_000,
-  t:             1_000_000_000_000,
-  tn:            1_000_000_000_000,
-  cr:            10_000_000,
-  l:             100_000,
-};
+const STRUCTURED_PRICE_SELECTOR =
+  ".a-price:not([data-flux-converted]), .a-color-price:not([data-flux-converted]), .a-text-price:not([data-flux-converted])";
 
-// Build the magnitude suffix pattern dynamically from MAGNITUDE_WORDS keys.
-// Longer keys first so e.g. "billion" matches before "b", "mn" before "m".
-const MAGNITUDE_KEYS_PATTERN = Object.keys(MAGNITUDE_WORDS)
-  .sort((a, b) => b.length - a.length)
-  .join("|");
-const MAGNITUDE_SUFFIX = `(?:\\s*(${MAGNITUDE_KEYS_PATTERN})\\b)?`;
-
-// Regex patterns defined as strings to create fresh instances each time.
-// This avoids shared lastIndex state issues with global regex objects.
-// Each regex now includes an optional second capture group for magnitude words.
-const CURRENCIES = {
-  usd: { symbol: "$", locale: "en-US", code: "USD", regexSource: `(?<![CAS])\\$([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  eur: { symbol: "€", locale: "de-DE", code: "EUR", regexSource: `€\\s?([\\d.]+,?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  gbp: { symbol: "£", locale: "en-GB", code: "GBP", regexSource: `£([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  inr: { symbol: "₹", locale: "en-IN", code: "INR", regexSource: `₹\\s?([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  jpy: { symbol: "¥", locale: "ja-JP", code: "JPY", regexSource: `¥([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  cad: { symbol: "C$", locale: "en-CA", code: "CAD", regexSource: `(?:C\\$|CAD\\s)([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  aud: { symbol: "A$", locale: "en-AU", code: "AUD", regexSource: `(?:A\\$|AUD\\s)([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  chf: { symbol: "CHF", locale: "de-CH", code: "CHF", regexSource: `CHF\\s?([\\d']+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  cny: { symbol: "CN¥", locale: "zh-CN", code: "CNY", regexSource: `(?:CN¥|RMB)\\s?([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" },
-  sgd: { symbol: "S$", locale: "en-SG", code: "SGD", regexSource: `(?:S\\$|SGD\\s)([\\d,]+\\.?\\d*)${MAGNITUDE_SUFFIX}`, regexFlags: "gi" }
-};
-
-/**
- * Creates a fresh regex instance for the given currency.
- * This prevents shared lastIndex state bugs from global regex reuse.
- */
-function createCurrencyRegex(currencyCode) {
-  const cur = CURRENCIES[currencyCode];
-  if (!cur) return null;
-  return new RegExp(cur.regexSource, cur.regexFlags);
-}
-
-// ── Domain Utilities ──────────────────────────────────────────────
-
-function getRootDomain(hostname) {
-  // Return IPv4 addresses as-is to avoid mangling them (EDGE-001)
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return hostname;
-  const parts = hostname.split(".");
-  if (parts.length <= 2) return hostname;
-  const ccSLDs = ["co", "com", "org", "net", "gov", "edu", "ac"];
-  if (ccSLDs.includes(parts[parts.length - 2])) {
-    return parts.slice(-3).join(".");
-  }
-  return parts.slice(-2).join(".");
-}
-
-function isDomainDisabled() {
-  const root = getRootDomain(window.location.hostname);
-  return disabledDomains.some(
-    (d) => d === root || d === window.location.hostname,
+function hasValidRate() {
+  return (
+    typeof exchangeRate === "number" &&
+    isFinite(exchangeRate) &&
+    exchangeRate > 0 &&
+    baseCurrency !== targetCurrency
   );
 }
 
-// ── Formatting ────────────────────────────────────────────────────
-
-function formatCurrency(amount, currencyCode) {
-  const cur = CURRENCIES[currencyCode];
-  if (!cur) return `${amount.toFixed(2)}`;
-
-  const formatter = new Intl.NumberFormat(cur.locale, {
-    style: 'currency',
-    currency: cur.code,
-    minimumFractionDigits: (cur.code === 'JPY') ? 0 : 2,
-    maximumFractionDigits: (cur.code === 'JPY') ? 0 : 2
+function isDomainDisabled() {
+  const host = (window.location.hostname || "").toLowerCase().replace(/\.+$/, "");
+  const root = FluxUtils.getRootDomain(host);
+  return disabledDomains.some((raw) => {
+    if (typeof raw !== "string") return false;
+    const d = raw.trim().toLowerCase().replace(/\.+$/, "");
+    if (!d) return false;
+    return d === root || d === host || host.endsWith("." + d);
   });
-
-  return formatter.format(amount);
 }
 
-function parseCurrency(amountStr, currencyCode) {
-  const cur = CURRENCIES[currencyCode];
-  if (!cur) return parseFloat(amountStr);
-
-  let cleanStr = amountStr;
-  if (cur.locale === "de-DE") {
-    // European format: 1.234,56
-    cleanStr = cleanStr.replace(/\./g, "").replace(/,/g, ".");
-  } else if (cur.locale === "de-CH") {
-    // Swiss format: 1'234.56
-    cleanStr = cleanStr.replace(/'/g, "");
-  } else {
-    // US/UK format: 1,234.56
-    cleanStr = cleanStr.replace(/,/g, "");
-  }
-  
-  return parseFloat(cleanStr);
+function isSkippedElement(el) {
+  if (!el) return true;
+  if (el.isContentEditable) return true;
+  if (el.matches && el.matches(SKIP_SELECTOR)) return true;
+  if (el.closest && el.closest(SKIP_SELECTOR)) return true;
+  return false;
 }
 
-// ── Badge Helper ──────────────────────────────────────────────────
+// ── Badge Helpers ────────────────────────────────────────────────
 
 function createBadge(originalText) {
   const badge = document.createElement("sup");
   badge.className = "flux-converted-badge";
   badge.textContent = "≈";
   badge.title = `Converted from ${originalText.trim()}`;
+  badge.setAttribute("aria-hidden", "true");
   return badge;
 }
 
@@ -148,143 +74,178 @@ function addBadges() {
 // ── Text Node Conversion ─────────────────────────────────────────
 
 function convertTextNode(node) {
-  if (processedNodes.has(node)) return;
+  if (!node || processedNodes.has(node)) return;
 
   const parent = node.parentElement;
-  if (
-    !parent ||
-    parent.isContentEditable ||
-    parent.tagName === "SCRIPT" ||
-    parent.tagName === "STYLE" ||
-    parent.tagName === "TEXTAREA" ||
-    parent.tagName === "INPUT" ||
-    parent.closest("[data-flux-converted]")
-  ) {
+  if (!parent || isSkippedElement(parent)) return;
+
+  if (!FluxUtils.CURRENCIES[baseCurrency] || !FluxUtils.CURRENCIES[targetCurrency]) {
     return;
   }
 
-  const cur = CURRENCIES[baseCurrency];
-  if (!cur) return; 
-
   const text = node.textContent;
-  
-  // One fresh regex per text node — reset lastIndex after the test pass (BUG-002)
-  const replaceRegex = createCurrencyRegex(baseCurrency);
-  if (!replaceRegex) return;
-  if (!replaceRegex.test(text)) return;
-  replaceRegex.lastIndex = 0; // reset before the replace pass
+  const matches = FluxUtils.findPriceMatches(text, baseCurrency);
+  if (matches.length === 0) return;
 
-  const newText = text.replace(replaceRegex, (match, amountStr, magnitudeWord) => {
-    const amount = parseCurrency(amountStr, baseCurrency);
-    if (!isNaN(amount) && amount > 0) {
-      const multiplier = magnitudeWord
-        ? (MAGNITUDE_WORDS[magnitudeWord.toLowerCase()] || 1)
-        : 1;
-      return formatCurrency(amount * multiplier * exchangeRate, targetCurrency);
+  const fragment = document.createDocumentFragment();
+  let lastIndex = 0;
+  const createdSpans = [];
+
+  for (const m of matches) {
+    if (m.index > lastIndex) {
+      fragment.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
     }
-    return match;
-  });
 
-  if (text !== newText) {
     const span = document.createElement("span");
     span.className = "flux-converted";
-    span.dataset.originalPrice = text;
-    span.textContent = newText;
-    // Styling handled by content.css (.flux-converted) — no inline style needed (SEC-003)
+    span.dataset.originalPrice = m.rawMatch;
+    span.title = `Converted from ${m.rawMatch.trim()}`;
+    span.textContent = FluxUtils.formatCurrency(
+      m.amount * exchangeRate,
+      targetCurrency,
+      { compact: compactFormat },
+    );
 
-    if (showBadge) span.appendChild(createBadge(text));
+    if (showBadge) {
+      span.appendChild(createBadge(m.rawMatch));
+    }
 
-    parent.replaceChild(span, node);
+    fragment.appendChild(span);
+    createdSpans.push(span);
+    lastIndex = m.index + m.length;
+  }
+
+  if (lastIndex < text.length) {
+    fragment.appendChild(document.createTextNode(text.slice(lastIndex)));
+  }
+
+  parent.replaceChild(fragment, node);
+  for (const span of createdSpans) {
     processedNodes.add(span);
   }
 }
 
 // ── Structured Price Conversion (Amazon .a-price etc.) ───────────
 
+function saveOriginalTitle(el) {
+  if (el.hasAttribute("title")) {
+    el.dataset.origTitle = el.getAttribute("title");
+  }
+}
+
 function convertStructuredPrices(root) {
-  if (!root || !root.querySelectorAll) return;
+  if (!root || root.nodeType !== Node.ELEMENT_NODE) return;
+  if (!FluxUtils.CURRENCIES[baseCurrency] || !FluxUtils.CURRENCIES[targetCurrency]) return;
 
-  const priceEls = root.querySelectorAll(".a-price:not([data-flux-converted]), .a-color-price:not([data-flux-converted]), .a-text-price:not([data-flux-converted])");
+  const candidates = [];
+  if (root.matches && root.matches(STRUCTURED_PRICE_SELECTOR)) {
+    candidates.push(root);
+  }
+  if (root.querySelectorAll) {
+    candidates.push(...root.querySelectorAll(STRUCTURED_PRICE_SELECTOR));
+  }
 
-  const cur = CURRENCIES[baseCurrency];
-  if (!cur) return;
-
-  for (const priceEl of priceEls) {
-    if (priceEl.closest("[data-flux-converted]") && priceEl.closest("[data-flux-converted]") !== priceEl) continue;
+  for (const priceEl of candidates) {
+    if (processedNodes.has(priceEl) || isSkippedElement(priceEl)) continue;
+    const parentConverted = priceEl.closest("[data-flux-converted]");
+    if (parentConverted && parentConverted !== priceEl) continue;
 
     const offscreen = priceEl.querySelector(".a-offscreen");
-    const rawText = offscreen ? offscreen.textContent.trim() : priceEl.textContent.trim();
+    const rawText = (offscreen ? offscreen.textContent : priceEl.textContent).trim();
+    if (!rawText) continue;
 
-    // Fresh regex instance for each price element
-    const regex = createCurrencyRegex(baseCurrency);
-    if (!regex) continue;
+    const matches = FluxUtils.findPriceMatches(rawText, baseCurrency);
+    // Only apply structured replacement for a single standalone price (with optional leading '-').
+    // Mixed text ("Save $5.00 (20%)") and ranges ("$10 - $20") fall through cleanly to convertTextNode.
+    const isNegative = /^-\s*/.test(rawText);
+    const unsignedRaw = rawText.replace(/^-\s*/, "");
+    if (matches.length !== 1 || matches[0].rawMatch.trim() !== unsignedRaw) {
+      continue;
+    }
 
-    const match = rawText.match(regex);
-    if (!match) continue;
-
-    // match[0] is full match, we need the capture group
-    // Re-parse with a named approach
-    const singleRegex = new RegExp(cur.regexSource, 'i');
-    const singleMatch = rawText.match(singleRegex);
-    if (!singleMatch || !singleMatch[1]) continue;
-
-    const magnitudeWord = singleMatch[2];
-    const magnitudeMultiplier = magnitudeWord
-      ? (MAGNITUDE_WORDS[magnitudeWord.toLowerCase()] || 1)
-      : 1;
-    const amount = parseCurrency(singleMatch[1], baseCurrency) * magnitudeMultiplier;
-    if (isNaN(amount) || amount <= 0) continue;
-
-    const convertedValue = amount * exchangeRate;
-    const formatted = formatCurrency(convertedValue, targetCurrency);
-    
-    priceEl.dataset.fluxConverted = "true";
-    priceEl.dataset.originalPrice = rawText;
+    const signedAmount = isNegative ? -matches[0].amount : matches[0].amount;
+    const parts = FluxUtils.formatCurrencyParts(
+      signedAmount * exchangeRate,
+      targetCurrency,
+      { compact: compactFormat },
+    );
 
     const symbolEl = priceEl.querySelector(".a-price-symbol");
     const wholeEl = priceEl.querySelector(".a-price-whole");
     const fractionEl = priceEl.querySelector(".a-price-fraction");
 
+    let updatedVisible = false;
+
     if (symbolEl && wholeEl) {
       symbolEl.dataset.origText = symbolEl.textContent;
-      symbolEl.textContent = CURRENCIES[targetCurrency]?.symbol || targetCurrency.toUpperCase();
-
-      const numOnly = formatted.replace(CURRENCIES[targetCurrency]?.symbol || "", "").trim();
-      let wholeStr = numOnly;
-      let fractionStr = "";
-      
-      const sep = CURRENCIES[targetCurrency]?.locale?.startsWith('de') ? ',' : '.';
-      if (numOnly.includes(sep)) {
-        const parts = numOnly.split(sep);
-        fractionStr = parts.pop();
-        wholeStr = parts.join(sep);
-      }
+      symbolEl.textContent = parts.symbol;
 
       const decimalEl = wholeEl.querySelector(".a-price-decimal");
-      wholeEl.dataset.origText = wholeEl.textContent;
-      wholeEl.textContent = wholeStr;
-      if (decimalEl) wholeEl.appendChild(decimalEl);
+      const origWholeText = Array.from(wholeEl.childNodes)
+        .filter((n) => n.nodeType === Node.TEXT_NODE)
+        .map((n) => n.textContent)
+        .join("");
+
+      wholeEl.dataset.origWhole = origWholeText;
+      if (!fractionEl && parts.fraction) {
+        // Preserve cents when converting zero-decimal prices (e.g. JPY -> USD) with no .a-price-fraction
+        wholeEl.textContent = `${parts.whole}${parts.decimal}${parts.fraction}`;
+      } else {
+        wholeEl.textContent = parts.whole;
+      }
+
+      if (decimalEl) {
+        if (parts.fraction === "" || !fractionEl) {
+          decimalEl.dataset.origDisplay = decimalEl.style.display;
+          decimalEl.style.display = "none";
+        } else if (parts.decimal && decimalEl.textContent !== parts.decimal) {
+          decimalEl.dataset.origText = decimalEl.textContent;
+          decimalEl.textContent = parts.decimal;
+        }
+        wholeEl.appendChild(decimalEl);
+      }
 
       if (fractionEl) {
         fractionEl.dataset.origText = fractionEl.textContent;
-        fractionEl.textContent = fractionStr;
+        fractionEl.textContent = parts.fraction;
       }
-    } else if (!offscreen && !priceEl.querySelector('*')) {
+      updatedVisible = true;
+    } else if (!offscreen && priceEl.children.length === 0) {
       priceEl.dataset.origText = priceEl.textContent;
-      priceEl.textContent = formatted;
+      priceEl.textContent = parts.formatted;
+      updatedVisible = true;
     }
+
+    if (!symbolEl || !wholeEl) {
+      const ariaHiddenEls = priceEl.querySelectorAll('[aria-hidden="true"]');
+      for (const ariaEl of ariaHiddenEls) {
+        // Skip icon elements (<i>, etc.) and containers with child elements
+        if (ariaEl.children.length > 0) continue;
+        if (FluxUtils.findPriceMatches(ariaEl.textContent, baseCurrency).length > 0) {
+          ariaEl.dataset.origText = ariaEl.textContent;
+          ariaEl.textContent = parts.formatted;
+          updatedVisible = true;
+        }
+      }
+    }
+
+    // Never stamp data-flux-converted or add a badge if no visible element was updated;
+    // leaving it unmarked lets TreeWalker convert its inline text nodes accurately.
+    if (!updatedVisible) continue;
 
     if (offscreen) {
       offscreen.dataset.origText = offscreen.textContent;
-      offscreen.textContent = formatted;
-    }
-    const ariaHidden = priceEl.querySelector('[aria-hidden="true"]');
-    if (ariaHidden && !ariaHidden.querySelector(".a-price-symbol")) {
-      ariaHidden.dataset.origText = ariaHidden.textContent;
-      ariaHidden.textContent = formatted;
+      offscreen.textContent = parts.formatted;
     }
 
-    if (showBadge) priceEl.appendChild(createBadge(rawText));
+    saveOriginalTitle(priceEl);
+    priceEl.dataset.fluxConverted = "true";
+    priceEl.dataset.originalPrice = rawText;
+    priceEl.title = `Converted from ${rawText}`;
+
+    if (showBadge) {
+      priceEl.appendChild(createBadge(rawText));
+    }
 
     processedNodes.add(priceEl);
   }
@@ -292,25 +253,33 @@ function convertStructuredPrices(root) {
 
 // ── Main Conversion Entry Point ──────────────────────────────────
 
-function convertPrices(node) {
-  if (!isEnabled || isDomainDisabled()) return;
-  if (!node || processedNodes.has(node)) return;
+function convertPrices(root) {
+  if (!isEnabled || isDomainDisabled() || !hasValidRate()) return;
+  if (!root || processedNodes.has(root)) return;
 
-  if (node.nodeType === Node.TEXT_NODE) {
-    convertTextNode(node);
-  } else if (node.nodeType === Node.ELEMENT_NODE) {
-    // Early return: already converted — do NOT add to processedNodes so children
-    // inside lazily-loaded subtrees can still be visited later (BUG-003)
-    if (node.dataset && (node.dataset.originalPrice || node.dataset.fluxConverted)) return;
+  if (root.nodeType === Node.TEXT_NODE) {
+    convertTextNode(root);
+    return;
+  }
 
-    convertStructuredPrices(node);
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  if (isSkippedElement(root)) return;
 
-    const children = Array.from(node.childNodes);
-    for (const child of children) {
-      convertPrices(child);
-    }
-    // Mark only after conversion has actually run on this element (BUG-003)
-    processedNodes.add(node);
+  // Single non-recursive pass for structured price elements
+  convertStructuredPrices(root);
+
+  // Collect eligible text nodes first so DOM replacements don't disrupt traversal
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  let current;
+  while ((current = walker.nextNode())) {
+    const parent = current.parentElement;
+    if (!parent || isSkippedElement(parent)) continue;
+    textNodes.push(current);
+  }
+
+  for (const textNode of textNodes) {
+    convertTextNode(textNode);
   }
 }
 
@@ -318,46 +287,51 @@ function convertPrices(node) {
 
 function revertPrices() {
   document.querySelectorAll(".flux-converted").forEach((el) => {
-    if (!el.parentElement) return;
-    if (el.dataset.originalPrice) {
-      // Normal path: restore the original text node (EDGE-004)
-      el.parentElement.replaceChild(document.createTextNode(el.dataset.originalPrice), el);
-    } else {
-      // originalPrice missing — unwrap span to preserve visible child content (EDGE-004)
-      el.replaceWith(...el.childNodes);
-    }
-  });
-
-  // Legacy class name support (in case page was converted before this update)
-  document.querySelectorAll(".usd-inr-converted").forEach((el) => {
-    if (!el.parentElement) return;
-    if (el.dataset.originalPrice) {
-      el.parentElement.replaceChild(document.createTextNode(el.dataset.originalPrice), el);
+    const parent = el.parentElement;
+    if (!parent) return;
+    if (el.dataset.originalPrice !== undefined) {
+      parent.replaceChild(document.createTextNode(el.dataset.originalPrice), el);
     } else {
       el.replaceWith(...el.childNodes);
     }
   });
 
-  document.querySelectorAll("[data-flux-converted], [data-usd-converted]").forEach((priceEl) => {
+  document.querySelectorAll("[data-flux-converted]").forEach((priceEl) => {
     if (priceEl.dataset.origText !== undefined) {
-       priceEl.textContent = priceEl.dataset.origText;
-       delete priceEl.dataset.origText;
+      priceEl.textContent = priceEl.dataset.origText;
+      delete priceEl.dataset.origText;
     } else {
-      priceEl.querySelectorAll("[data-orig-text]").forEach((sub) => {
-        if (sub.classList.contains("a-price-whole")) {
-          const decimal = sub.querySelector(".a-price-decimal");
-          sub.textContent = sub.dataset.origText;
-          if (decimal) sub.appendChild(decimal);
-        } else {
-          sub.textContent = sub.dataset.origText;
+      priceEl.querySelectorAll("[data-orig-whole]").forEach((wholeEl) => {
+        const decimalEl = wholeEl.querySelector(".a-price-decimal");
+        wholeEl.textContent = wholeEl.dataset.origWhole;
+        if (decimalEl) {
+          if (decimalEl.dataset.origText !== undefined) {
+            decimalEl.textContent = decimalEl.dataset.origText;
+            delete decimalEl.dataset.origText;
+          }
+          if (decimalEl.dataset.origDisplay !== undefined) {
+            decimalEl.style.display = decimalEl.dataset.origDisplay;
+            delete decimalEl.dataset.origDisplay;
+          }
+          wholeEl.appendChild(decimalEl);
         }
+        delete wholeEl.dataset.origWhole;
+      });
+
+      priceEl.querySelectorAll("[data-orig-text]").forEach((sub) => {
+        sub.textContent = sub.dataset.origText;
         delete sub.dataset.origText;
       });
     }
 
-    priceEl.querySelectorAll(".flux-converted-badge, .usd-inr-badge").forEach((b) => b.remove());
+    priceEl.querySelectorAll(".flux-converted-badge").forEach((b) => b.remove());
+    if (priceEl.dataset.origTitle !== undefined) {
+      priceEl.setAttribute("title", priceEl.dataset.origTitle);
+      delete priceEl.dataset.origTitle;
+    } else {
+      priceEl.removeAttribute("title");
+    }
     delete priceEl.dataset.fluxConverted;
-    delete priceEl.dataset.usdConverted;
     delete priceEl.dataset.originalPrice;
   });
 
@@ -366,110 +340,207 @@ function revertPrices() {
 
 // ── MutationObserver ─────────────────────────────────────────────
 
-let pendingNodes = [];
-let observerTimeout = null;
+const OBSERVER_OPTIONS = { childList: true, subtree: true, characterData: true };
+
+function cancelPendingObserver() {
+  if (observerTimeout !== null) {
+    clearTimeout(observerTimeout);
+    observerTimeout = null;
+  }
+  if (observerRafId !== null) {
+    cancelAnimationFrame(observerRafId);
+    observerRafId = null;
+  }
+  pendingNodes.clear();
+}
+
+function isFluxGeneratedNode(node) {
+  if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+  return (
+    node.classList.contains("flux-converted") ||
+    node.classList.contains("flux-converted-badge")
+  );
+}
+
+function startObserver() {
+  if (document.body) {
+    observer.observe(document.body, OBSERVER_OPTIONS);
+  }
+}
+
+function scheduleFlush() {
+  // Throttle (never endlessly reset timeout) so continuous DOM updates never starve conversion
+  if (observerTimeout !== null || observerRafId !== null) return;
+  observerTimeout = setTimeout(() => {
+    observerTimeout = null;
+    observerRafId = requestAnimationFrame(() => {
+      observerRafId = null;
+      const nodes = Array.from(pendingNodes);
+      pendingNodes.clear();
+      for (const node of nodes) {
+        if (node && node.isConnected !== false) {
+          convertPrices(node);
+        }
+      }
+      // Drop mutations generated by our own conversions to prevent observer feedback storms
+      if (typeof observer.takeRecords === "function") {
+        observer.takeRecords();
+      }
+    });
+  }, 100);
+}
 
 const observer = new MutationObserver((mutations) => {
   for (const mutation of mutations) {
     if (mutation.type === "childList") {
       for (const node of mutation.addedNodes) {
-        pendingNodes.push(node);
+        if (!isFluxGeneratedNode(node)) {
+          pendingNodes.add(node);
+        }
+      }
+    } else if (mutation.type === "characterData") {
+      const target = mutation.target;
+      const parent = target?.parentElement;
+      if (parent && !isSkippedElement(parent)) {
+        pendingNodes.add(target);
       }
     }
   }
-  
-  if (pendingNodes.length > 0) {
-    if (observerTimeout) clearTimeout(observerTimeout);
-    observerTimeout = setTimeout(() => {
-      const nodes = pendingNodes;
-      pendingNodes = [];
-      requestAnimationFrame(() => {
-        for (const node of nodes) {
-          convertPrices(node);
-        }
-      });
-    }, 100);
+
+  if (pendingNodes.size > 0) {
+    scheduleFlush();
+  }
+});
+
+// ── Sync via chrome.storage.onChanged ────────────────────────────
+
+const WATCHED_KEYS = new Set([
+  "exchangeRate",
+  "baseCurrency",
+  "targetCurrency",
+  "enabled",
+  "showBadge",
+  "compactFormat",
+  "disabledDomains",
+]);
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+
+  const changedKeys = Object.keys(changes).filter((k) => WATCHED_KEYS.has(k));
+  if (changedKeys.length === 0) return;
+
+  // Defer storage changes arriving before initialize() resolves so disabled domains are never converted
+  if (!isInitialized) {
+    pendingStorageChange = true;
+    return;
+  }
+
+  // Fast path: toggling badge alone never needs full DOM re-conversion
+  if (changedKeys.length === 1 && changedKeys[0] === "showBadge") {
+    showBadge = changes.showBadge.newValue ?? true;
+    if (showBadge) {
+      addBadges();
+    } else {
+      removeBadges();
+    }
+    return;
+  }
+
+  const wasDisabled = isDomainDisabled();
+
+  if (changes.exchangeRate) exchangeRate = changes.exchangeRate.newValue ?? null;
+  if (changes.baseCurrency) {
+    baseCurrency = (changes.baseCurrency.newValue || "usd").toLowerCase();
+  }
+  if (changes.targetCurrency) {
+    targetCurrency = (changes.targetCurrency.newValue || "inr").toLowerCase();
+  }
+  if (changes.enabled) isEnabled = changes.enabled.newValue ?? true;
+  if (changes.showBadge) showBadge = changes.showBadge.newValue ?? true;
+  if (changes.compactFormat) compactFormat = changes.compactFormat.newValue ?? false;
+  if (changes.disabledDomains) {
+    disabledDomains = Array.isArray(changes.disabledDomains.newValue)
+      ? changes.disabledDomains.newValue
+      : [];
+  }
+
+  // Skip full-page reconversion when an unrelated domain was toggled
+  if (changedKeys.length === 1 && changedKeys[0] === "disabledDomains") {
+    if (wasDisabled === isDomainDisabled()) return;
+  }
+
+  cancelPendingObserver();
+  observer.disconnect();
+
+  if (!isEnabled || isDomainDisabled() || !hasValidRate()) {
+    revertPrices();
+  } else {
+    revertPrices();
+    if (document.body) {
+      convertPrices(document.body);
+      startObserver();
+    }
   }
 });
 
 // ── Initialization ───────────────────────────────────────────────
 
+function applyLoadedSettings(data) {
+  if (typeof data.exchangeRate === "number" && isFinite(data.exchangeRate)) {
+    exchangeRate = data.exchangeRate;
+  } else {
+    exchangeRate = null;
+  }
+  if (data.baseCurrency) baseCurrency = String(data.baseCurrency).toLowerCase();
+  if (data.targetCurrency) targetCurrency = String(data.targetCurrency).toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(data, "enabled")) isEnabled = Boolean(data.enabled);
+  if (Object.prototype.hasOwnProperty.call(data, "showBadge")) showBadge = Boolean(data.showBadge);
+  if (Object.prototype.hasOwnProperty.call(data, "compactFormat")) {
+    compactFormat = Boolean(data.compactFormat);
+  }
+  if (Array.isArray(data.disabledDomains)) disabledDomains = data.disabledDomains;
+}
+
+function runInitialConversion() {
+  if (!isEnabled || isDomainDisabled() || !hasValidRate()) return;
+  if (document.body) {
+    convertPrices(document.body);
+    startObserver();
+  }
+}
+
 function initialize() {
   chrome.storage.local.get(
-    ["exchangeRate", "baseCurrency", "targetCurrency", "enabled", "showBadge", "disabledDomains"],
+    [
+      "exchangeRate",
+      "baseCurrency",
+      "targetCurrency",
+      "enabled",
+      "showBadge",
+      "compactFormat",
+      "disabledDomains",
+    ],
     (data) => {
-      if (data.exchangeRate) exchangeRate = data.exchangeRate;
-      if (data.baseCurrency) baseCurrency = data.baseCurrency;
-      if (data.targetCurrency) targetCurrency = data.targetCurrency;
-      if (Object.prototype.hasOwnProperty.call(data, "enabled")) isEnabled = data.enabled;
-      if (Object.prototype.hasOwnProperty.call(data, "showBadge")) showBadge = data.showBadge;
-      if (Array.isArray(data.disabledDomains)) disabledDomains = data.disabledDomains;
+      if (chrome.runtime?.lastError || !data) return;
 
-      if (isEnabled && !isDomainDisabled()) {
-        convertPrices(document.body);
-        observer.observe(document.body, { childList: true, subtree: true });
+      applyLoadedSettings(data);
+
+      if (pendingStorageChange) {
+        pendingStorageChange = false;
+        initialize();
+        return;
+      }
+
+      isInitialized = true;
+
+      if (document.body) {
+        runInitialConversion();
+      } else {
+        document.addEventListener("DOMContentLoaded", runInitialConversion, { once: true });
       }
     },
   );
 }
-
-// ── Message Listener ─────────────────────────────────────────────
-
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  switch (request.action) {
-    case "updateExchangeRate":
-      // Cancel pending observer flush before mutating globals to prevent
-      // a mid-flush convertPrices() running with a mixed old/new state (BUG-005)
-      if (observerTimeout) {
-        clearTimeout(observerTimeout);
-        observerTimeout = null;
-        pendingNodes = [];
-      }
-      exchangeRate = request.exchangeRate;
-      baseCurrency = request.baseCurrency || baseCurrency;
-      targetCurrency = request.targetCurrency || targetCurrency;
-      if (isEnabled && !isDomainDisabled()) {
-        revertPrices();
-        convertPrices(document.body);
-      }
-      sendResponse({ status: "ok" });
-      break;
-
-    case "toggleEnabled":
-      isEnabled = request.enabled;
-      if (isEnabled && !isDomainDisabled()) {
-        convertPrices(document.body);
-        observer.observe(document.body, { childList: true, subtree: true });
-      } else {
-        observer.disconnect();
-        revertPrices();
-      }
-      sendResponse({ status: "ok" });
-      break;
-
-    case "toggleDomain":
-      disabledDomains = request.disabledDomains || [];
-      if (isDomainDisabled()) {
-        observer.disconnect();
-        revertPrices();
-      } else if (isEnabled) {
-        processedNodes = new WeakSet();
-        convertPrices(document.body);
-        observer.observe(document.body, { childList: true, subtree: true });
-      }
-      sendResponse({ status: "ok" });
-      break;
-
-    case "toggleBadge":
-      showBadge = request.showBadge;
-      if (showBadge) {
-        addBadges();
-      } else {
-        removeBadges();
-      }
-      sendResponse({ status: "ok" });
-      break;
-  }
-});
 
 initialize();

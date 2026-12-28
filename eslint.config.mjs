@@ -3,24 +3,13 @@ import globals from "globals";
 import { defineConfig } from "eslint/config";
 
 export default defineConfig([
+  // Base rules only — no environment globals leaked across runtimes
   {
     files: ["**/*.{js,mjs,cjs}"],
     plugins: { js },
     extends: ["js/recommended"],
-    languageOptions: {
-      globals: {
-        // Browser APIs (DOM, fetch, etc.)
-        ...globals.browser,
-
-        // WebExtension / Chrome Extension APIs
-        ...globals.webextensions,
-      },
-    },
     rules: {
-      // Warn on unused variables, but allow unused function params (common in event listeners)
-      "no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
-
-      // Warn instead of error for console usage (useful during extension development)
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" }],
       "no-console": "off",
     },
   },
@@ -30,19 +19,53 @@ export default defineConfig([
     ignores: ["node_modules/", "web-ext-artifacts/", "assets/", "dist/"],
   },
 
-  // Node.js scripts configuration
+  // Content script and popup UI (browser DOM + WebExtensions + FluxUtils)
   {
-    files: ["scripts/**/*.js"],
+    files: ["content.js", "popup.js"],
     languageOptions: {
       globals: {
-        ...globals.node,
+        ...globals.browser,
+        ...globals.webextensions,
+        FluxUtils: "readonly",
       },
     },
   },
 
-  // Test files configuration
+  // Early theme bootstrap script (DOM + localStorage only)
   {
-    files: ["tests/**/*.js"],
+    files: ["theme-init.js"],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+      },
+    },
+  },
+
+  // Background service worker (no DOM, no FluxUtils)
+  {
+    files: ["background.js"],
+    languageOptions: {
+      globals: {
+        ...globals.serviceworker,
+        ...globals.webextensions,
+      },
+    },
+  },
+
+  // Dual-environment shared utility module (browser + CommonJS tests)
+  {
+    files: ["currency-utils.js"],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        module: "readonly",
+      },
+    },
+  },
+
+  // Node.js scripts and test files
+  {
+    files: ["scripts/**/*.js", "tests/**/*.js"],
     languageOptions: {
       globals: {
         ...globals.node,

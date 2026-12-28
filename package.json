@@ -1,12 +1,12 @@
 {
   "name": "flux-extension",
   "version": "2.3.1",
+  "private": true,
   "description": "Flux is a modern browser extension that seamlessly converts and localizes prices on any webpage using real-time global exchange rates. With a clean, minimal interface, Flux provides instant feedback and automatic price conversions directly on the sites you browse.",
-  "main": "background.js",
   "scripts": {
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test",
     "build": "node scripts/build.js",
     "bump": "node scripts/bump-version.js"
   },
@@ -14,18 +14,28 @@
     "type": "git",
     "url": "git+https://github.com/Satya-Siba-Nayak/Flux-Extension.git"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "currency",
+    "converter",
+    "browser-extension",
+    "chrome-extension",
+    "firefox-addon",
+    "exchange-rates"
+  ],
+  "author": "Satya Siba Nayak",
+  "license": "MIT",
   "type": "commonjs",
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
+  },
   "bugs": {
     "url": "https://github.com/Satya-Siba-Nayak/Flux-Extension/issues"
   },
   "homepage": "https://github.com/Satya-Siba-Nayak/Flux-Extension#readme",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "archiver": "^7.0.1",
-    "eslint": "^10.3.0",
-    "globals": "^17.6.0"
+    "archiver": "^8.0.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }

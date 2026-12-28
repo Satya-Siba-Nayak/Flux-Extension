@@ -1,33 +1,33 @@
-name: Notify Website on PR Merge & Release
+name: Notify Website on PR Merge
 
 on:
-  pull_request:
+  # pull_request_target ensures repo secrets are available for merged fork PRs;
+  # NEVER check out or execute untrusted fork code in this workflow.
+  pull_request_target:
     types: [closed]
     branches: [main]
-  release:
-    types: [published]
+
+permissions:
+  contents: read
 
 jobs:
   notify-contributor:
-    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
+      - name: Build contributor payload
+        id: payload
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_USER: ${{ github.event.pull_request.user.login }}
+        run: |
+          echo "json=$(jq -nc --arg pr "$PR_NUMBER" --arg user "$PR_USER" '{pr: $pr, user: $user}')" >> "$GITHUB_OUTPUT"
+
       - name: Dispatch contributor update to website repo
-        uses: peter-evans/repository-dispatch@v3
+        uses: peter-evans/repository-dispatch@v4
         with:
           token: ${{ secrets.WEBSITE_DISPATCH_PAT }}
           repository: Satya-Siba-Nayak/Flux-Extension-Website
           event-type: contributor-merged
-          client-payload: '{"pr": "${{ github.event.pull_request.number }}", "user": "${{ github.event.pull_request.user.login }}"}'
-
-  notify-version:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Dispatch version update to website repo
-        uses: peter-evans/repository-dispatch@v3
-        with:
-          token: ${{ secrets.WEBSITE_DISPATCH_PAT }}
-          repository: Satya-Siba-Nayak/Flux-Extension-Website
-          event-type: version-released
-          client-payload: '{"tag": "${{ github.event.release.tag_name }}"}'
+          client-payload: ${{ steps.payload.outputs.json }}

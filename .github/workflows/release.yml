@@ -6,42 +6,80 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag to build/upload to (e.g., v2.3.0). Leave empty for Dry-Run build validation (no upload).'
+        description: 'Release Tag to build/upload to (e.g., v2.3.1). Leave empty for Dry-Run build validation (no upload).'
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
-      - name: Extract version name
+      - name: Extract and validate version
         id: get_version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          INPUT_TAG: ${{ github.event.inputs.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG_NAME="${{ github.event.release.tag_name }}"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            TAG_NAME="${{ github.event.inputs.tag_name }}"
-          else
-            # Dry-run fallback: Read version from package.json
-            TAG_NAME=$(node -p "require('./package.json').version")
+          IS_UPLOAD="false"
+          TAG_NAME=""
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG_NAME="$(printf '%s' "$RELEASE_TAG" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            IS_UPLOAD="true"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TRIMMED_INPUT="$(printf '%s' "$INPUT_TAG" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            if [ -n "$TRIMMED_INPUT" ]; then
+              TAG_NAME="$TRIMMED_INPUT"
+              IS_UPLOAD="true"
+            else
+              TAG_NAME="$(node -p "require('./package.json').version")"
+            fi
           fi
-          
-          # Clean version string (remove leading 'v' if present)
+
           VERSION="${TAG_NAME#v}"
-          echo "RELEASE_VERSION=$VERSION" >> $GITHUB_ENV
-          echo "Version extracted: $VERSION"
+          if ! printf '%s' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "Error: Invalid release version '$VERSION' extracted from tag '$TAG_NAME'. Expected X.Y.Z or vX.Y.Z."
+            exit 1
+          fi
+
+          URL="$RELEASE_URL"
+          if [ -z "$URL" ]; then
+            URL="https://github.com/${REPO}/releases/tag/${TAG_NAME}"
+          fi
+
+          PAYLOAD="$(jq -nc --arg version "$VERSION" --arg tag "$TAG_NAME" --arg url "$URL" '{version: $version, tag: $tag, url: $url}')"
+
+          SHOULD_DISPATCH="false"
+          if [ "$IS_UPLOAD" = "true" ] && [ "$IS_PRERELEASE" != "true" ]; then
+            SHOULD_DISPATCH="true"
+          fi
+
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+          echo "is_upload=$IS_UPLOAD" >> "$GITHUB_OUTPUT"
+          echo "should_dispatch=$SHOULD_DISPATCH" >> "$GITHUB_OUTPUT"
+          echo "payload=$PAYLOAD" >> "$GITHUB_OUTPUT"
+          echo "Version validated: $VERSION (upload=$IS_UPLOAD, dispatch=$SHOULD_DISPATCH)"
 
       - name: Install dependencies
         run: npm ci
@@ -49,26 +87,28 @@ jobs:
       - name: Run ESLint
         run: npm run lint
 
+      - name: Run tests
+        run: npm test
+
       - name: Build extension packages
-        run: npm run build -- ${{ env.RELEASE_VERSION }}
+        run: npm run build -- "$RELEASE_VERSION"
 
       - name: Upload assets to GitHub Release
-        uses: softprops/action-gh-release@v2
-        # Only run if triggered by a release publish, or manual run with target tag_name
-        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != '')
+        uses: softprops/action-gh-release@v3
+        if: steps.get_version.outputs.is_upload == 'true'
         with:
-          tag_name: ${{ github.event.release.tag_name || github.event.inputs.tag_name }}
+          tag_name: ${{ steps.get_version.outputs.tag_name }}
           files: dist/flux-*.zip
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Dispatch release event to website repo
-        # Only run if a release upload actually took place
-        if: success() && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name != ''))
-        uses: peter-evans/repository-dispatch@v3
+        if: success() && steps.get_version.outputs.should_dispatch == 'true'
+        uses: peter-evans/repository-dispatch@v4
         with:
           token: ${{ secrets.WEBSITE_DISPATCH_PAT }}
           repository: Satya-Siba-Nayak/Flux-Extension-Website
-          event-type: extension-released
-          client-payload: '{"version": "${{ env.RELEASE_VERSION }}", "tag": "${{ github.event.release.tag_name || github.event.inputs.tag_name }}", "url": "${{ github.event.release.html_url || format(''https://github.com/{0}/releases/tag/{1}'', github.repository, github.event.release.tag_name || github.event.inputs.tag_name) }}"}'
+          event-type: version-released
+          client-payload: ${{ steps.get_version.outputs.payload }}
         continue-on-error: true
